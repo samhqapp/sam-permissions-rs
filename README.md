@@ -5,8 +5,9 @@ Pure Rust (objc2 + AppKit), no Swift runtime, and it needs **no permission itsel
 
 ![The guide for the Accessibility page](docs/accessibility-light.png)
 
-<!-- LIVE SCREENSHOT: the guide under the real System Settings window goes here (docs/live.png).
-     It needs a GUI run; see "Live screenshot" at the end of this file. -->
+The guide under the real System Settings window (a live capture of the GPUI example, Accessibility page):
+
+![The guide docked under the real System Settings window](docs/live.png)
 
 It is a Rust port of [PermissionFlow](https://github.com/jaywcjlove/PermissionFlow) by jaywcjlove.
 It works with any UI toolkit: GPUI, Tauri, iced, egui, or plain AppKit.

@@ -1,0 +1,13 @@
+[package]
+name = "sam-permissions-gpui-example"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "gpui-example"
+path = "src/main.rs"
+
+[dependencies]
+sam-permissions = { path = "../.." }
+gpui-kit = { version = "0.7.0", default-features = false }

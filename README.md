@@ -1,0 +1,143 @@
+# sam-permissions
+
+A small floating guide that sits under macOS System Settings and shows your users how to grant a permission.
+Pure Rust (objc2 + AppKit), no Swift runtime, and it needs **no permission itself**.
+
+![The guide for the Accessibility page](docs/accessibility-light.png)
+
+<!-- LIVE SCREENSHOT: the guide under the real System Settings window goes here (docs/live.png).
+     It needs a GUI run; see "Live screenshot" at the end of this file. -->
+
+It is a Rust port of [PermissionFlow](https://github.com/jaywcjlove/PermissionFlow) by jaywcjlove.
+It works with any UI toolkit: GPUI, Tauri, iced, egui, or plain AppKit.
+
+## What the user sees
+
+1. Your app calls `sam_permissions::open(Pane::Accessibility)`.
+2. System Settings opens on the right page. The guide flies in from the mouse pointer and docks under the Settings window.
+3. The user drags your app from the guide into the list (or, on pages that do not take a drag, follows one plain line).
+4. The guide follows the Settings window when it moves, and closes itself once the permission reads granted, when Settings closes, or when the user clicks its close button.
+
+| Drag card (Screen Recording) | One plain line (Microphone) | Automation |
+|---|---|---|
+| ![](docs/screen-recording-light.png) | ![](docs/microphone-light.png) | ![](docs/automation-light.png) |
+| ![](docs/screen-recording-dark.png) | ![](docs/microphone-dark.png) | ![](docs/automation-dark.png) |
+
+<details>
+<summary>Every page, light and dark</summary>
+
+| Light | Dark |
+|---|---|
+| ![](docs/accessibility-light.png) | ![](docs/accessibility-dark.png) |
+| ![](docs/input-monitoring-light.png) | ![](docs/input-monitoring-dark.png) |
+| ![](docs/full-disk-access-light.png) | ![](docs/full-disk-access-dark.png) |
+| ![](docs/camera-light.png) | ![](docs/camera-dark.png) |
+| ![](docs/login-items-light.png) | ![](docs/login-items-dark.png) |
+| ![](docs/location-light.png) | ![](docs/location-dark.png) |
+| ![](docs/local-network-light.png) | ![](docs/local-network-dark.png) |
+| ![](docs/notifications-light.png) | ![](docs/notifications-dark.png) |
+
+</details>
+
+## Install
+
+```toml
+[dependencies]
+sam-permissions = "0.1"
+```
+
+## Usage
+
+```rust
+use sam_permissions::Pane;
+
+// From a button click, on the main thread:
+sam_permissions::open(Pane::Accessibility);
+
+// Your app opened Settings itself? Show only the guide:
+sam_permissions::show(Pane::Microphone);
+
+// Read the state for your own UI. It never prompts.
+let allowed: Option<bool> = sam_permissions::status(Pane::Accessibility);
+
+sam_permissions::close();
+```
+
+All calls must run on the main thread. On Linux and Windows every call does nothing and
+`status` returns `None`, so a cross-platform app compiles without `cfg` checks.
+
+## GPUI
+
+GPUI runs click handlers on the main thread, so you can call the guide straight from `on_click`:
+
+```rust
+div()
+    .id("allow-accessibility")
+    .child("Allow Accessibility")
+    .on_click(|_, _, _| sam_permissions::open(Pane::Accessibility))
+```
+
+A full window with one button per page is in [`examples/gpui`](examples/gpui/src/main.rs):
+
+```sh
+cargo run -p sam-permissions-gpui-example
+```
+
+## Pages
+
+| `Pane` | Guide | `status` reads |
+|---|---|---|
+| `Accessibility` | drag card | `AXIsProcessTrusted` |
+| `InputMonitoring` | drag card | `IOHIDCheckAccess` |
+| `ScreenRecording` | drag card | `CGPreflightScreenCaptureAccess` (macOS caches it until relaunch) |
+| `FullDiskAccess` | drag card | can this process open the TCC database |
+| `Microphone` | one line | `AVCaptureDevice` status |
+| `Camera` | one line | `AVCaptureDevice` status |
+| `LoginItems` | one line | `SMAppService.mainApp` status |
+| `Automation("com.apple.finder")` | one line | `AEDeterminePermissionToAutomateTarget`, never asks |
+| `LocationServices` | one line | `CLLocationManager` status |
+| `LocalNetwork` | one line | `None`, macOS has no read |
+| `Notifications` | one line | `None` for now |
+
+The drag card shows only where the Settings list takes a dragged app. The other lists hold only
+apps that asked, so a drag would do nothing there.
+
+## Needs no extra permission
+
+Many guides follow the Settings window through the Accessibility API, so the guide for
+Accessibility would itself need Accessibility. This one does not:
+
+- It finds the Settings window from window-server bounds (`CGWindowListCopyWindowInfo`), which
+  any app can read without asking.
+- The panel is a non-activating `NSPanel` that never becomes key, so it never takes focus from
+  Settings.
+- Every `status` read uses the read-only call of its framework. None of them shows a prompt.
+
+## How it differs from `permission-flow`
+
+[`permission-flow`](https://crates.io/crates/permission-flow) wraps the Swift PermissionFlow package.
+This crate is pure Rust: no Swift runtime, no `rpath` line in your `build.rs`.
+It also covers Microphone, Camera, Login Items, Automation, Location, Local Network, and
+Notifications, and it ships a GPUI example.
+
+## Credits
+
+The panel look, placement, arrow animation, and drag behavior are ported from
+[PermissionFlow](https://github.com/jaywcjlove/PermissionFlow) by jaywcjlove, under the MIT license.
+Its notice is in [LICENSE](LICENSE).
+
+## License
+
+MIT
+
+## Live screenshot
+
+The images above are real offscreen renders of the panel code (`tests/render.rs`). The
+window-server blur does not exist offscreen, so a flat fill stands in for it. To regenerate them:
+
+```sh
+GUIDE_SNAPSHOT_DIR=docs cargo test --test render
+```
+
+A shot of the guide under the real System Settings window needs a GUI run of the GPUI example.
+It is still to come (`docs/live.png`).

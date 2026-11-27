@@ -1,0 +1,36 @@
+[package]
+name = "sam-permissions"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "A floating guide beside macOS System Settings that shows users how to grant a permission. Needs no permission itself. A Rust port of PermissionFlow."
+license = "MIT"
+repository = "https://github.com/samhqapp/sam-permissions-rs"
+readme = "README.md"
+keywords = ["macos", "permissions", "accessibility", "appkit", "gpui"]
+categories = ["gui", "os::macos-apis"]
+exclude = ["docs/", "examples/"]
+
+[workspace]
+members = ["examples/gpui"]
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+objc2 = "0.6.4"
+objc2-app-kit = "0.3.2"
+objc2-core-graphics = "0.3.2"
+objc2-foundation = "0.3.2"
+
+# AppKit views need the main thread, which the default test harness does not give.
+[[test]]
+name = "render"
+harness = false
+
+[package.metadata.docs.rs]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]

@@ -1,6 +1,6 @@
 [package]
 name = "sam-permissions"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.85"
 description = "A floating guide beside macOS System Settings that shows users how to grant a permission. Needs no permission itself. A Rust port of PermissionFlow."

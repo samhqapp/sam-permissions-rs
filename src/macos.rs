@@ -533,11 +533,13 @@ impl GuideView {
         let header = if drag {
             text(
                 &[
+                    // Dropping onto the old row of the same bundle id replaces a stale signature.
                     ("Drag ", &regular),
-                    (&shown, &bold),
-                    (" to the list above to allow ", &regular),
-                    (pane_title, &bold),
-                    (".", &regular),
+                    (&name, &bold),
+                    (" into the list, or onto the old ", &regular),
+                    (&name, &bold),
+                    // No-break spaces keep "to replace it." on one line.
+                    (" to\u{a0}replace\u{a0}it.", &regular),
                 ],
                 &label,
             )

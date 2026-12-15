@@ -14,6 +14,8 @@ It works with any UI toolkit: GPUI, Tauri, iced, egui, or plain AppKit.
 
 ## What the user sees
 
+<img src="docs/art/guide.png" width="800" alt="The guide docks below System Settings. Drag the app from the guide into the Accessibility list. The guide follows the window and closes when it detects access.">
+
 1. Your app calls `sam_permissions::open(Pane::Accessibility)`.
 2. System Settings opens on the right page. The guide flies in from the mouse pointer and docks under the Settings window.
 3. The user drags your app from the guide into the list (or, on pages that do not take a drag, follows one plain line).
@@ -85,6 +87,8 @@ cargo run -p sam-permissions-gpui-example
 ```
 
 ## Pages
+
+<img src="docs/art/panes.png" width="800" alt="Accessibility, Input Monitoring, Screen Recording and Full Disk Access show a drag card. Other panes show a single instruction, such as turning on the app’s Microphone switch.">
 
 | `Pane` | Guide | `status` reads |
 |---|---|---|

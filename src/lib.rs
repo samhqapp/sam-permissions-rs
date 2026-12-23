@@ -45,16 +45,30 @@ pub enum Pane {
 
 impl Pane {
     /// True when the Settings list takes a dragged app, so the guide shows the drag card. The
-    /// other lists hold only apps that asked, so the guide shows one plain line.
+    /// other lists hold only apps that asked, so the guide shows one plain line. Full Disk Access
+    /// takes no drag from macOS 27.3.
     pub fn takes_drag(self) -> bool {
-        matches!(
-            self,
-            Pane::Accessibility | Pane::InputMonitoring | Pane::ScreenRecording | Pane::FullDiskAccess
-        )
+        #[cfg(target_os = "macos")]
+        let version = macos::version();
+        #[cfg(not(target_os = "macos"))]
+        let version = (0, 0);
+        self.takes_drag_on(version)
+    }
+
+    fn takes_drag_on(self, version: (isize, isize)) -> bool {
+        match self {
+            Pane::Accessibility | Pane::InputMonitoring | Pane::ScreenRecording => true,
+            Pane::FullDiskAccess => version < (27, 3),
+            _ => false,
+        }
     }
 
     /// The `x-apple.systempreferences:` link that opens this page. `bundle_id` is only used by
     /// [`Pane::Notifications`], whose link names the app.
+    ///
+    /// From macOS 27.3 the links of [`Pane::FullDiskAccess`] (macOS stops it on purpose) and
+    /// [`Pane::LocalNetwork`] (not a known anchor) open only the Privacy & Security list. The
+    /// guide then names the row to click.
     pub fn settings_url(self, bundle_id: &str) -> String {
         let privacy = "x-apple.systempreferences:com.apple.preference.security?Privacy_";
         match self {

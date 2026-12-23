@@ -95,7 +95,7 @@ cargo run -p sam-permissions-gpui-example
 | `Accessibility` | drag card | `AXIsProcessTrusted` |
 | `InputMonitoring` | drag card | `IOHIDCheckAccess` |
 | `ScreenRecording` | drag card | `CGPreflightScreenCaptureAccess` (macOS caches it until relaunch) |
-| `FullDiskAccess` | drag card | can this process open the TCC database |
+| `FullDiskAccess` | drag card; one line from macOS 27.3 | can this process open the TCC database |
 | `Microphone` | one line | `AVCaptureDevice` status |
 | `Camera` | one line | `AVCaptureDevice` status |
 | `LoginItems` | one line | `SMAppService.mainApp` status |
@@ -105,7 +105,8 @@ cargo run -p sam-permissions-gpui-example
 | `Notifications` | one line | `None` for now |
 
 The drag card shows only where the Settings list takes a dragged app. The other lists hold only
-apps that asked, so a drag would do nothing there.
+apps that asked, so a drag would do nothing there. From macOS 27.3 the Full Disk Access and Local
+Network links open only the Privacy & Security list, so their line names the row to click.
 
 ## Needs no extra permission
 

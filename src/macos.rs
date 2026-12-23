@@ -82,17 +82,17 @@ const CLOSE_MARK: f64 = 8.0;
 const WIGGLE_HALF: f64 = 0.22;
 const WIGGLE_DEGREES: f64 = 12.0;
 
-fn pane_name(pane: Pane) -> &'static str {
+/// The major and minor version of this macOS.
+pub(super) fn version() -> (isize, isize) {
+    let version = NSProcessInfo::processInfo().operatingSystemVersion();
+    (version.majorVersion, version.minorVersion)
+}
+
+fn pane_name(pane: Pane, version: (isize, isize)) -> &'static str {
     match pane {
-        // System Settings renamed the page in macOS 27; the link stays the same.
-        Pane::Accessibility
-            if NSProcessInfo::processInfo()
-                .operatingSystemVersion()
-                .majorVersion
-                >= 27 =>
-        {
-            "Device Control and Data Access"
-        }
+        // System Settings renamed the page in macOS 27 and 27.3; the link stays the same.
+        Pane::Accessibility if version >= (27, 3) => "System & App Protection Override",
+        Pane::Accessibility if version >= (27, 0) => "Device Control and Data Access",
         Pane::Accessibility => "Accessibility",
         Pane::InputMonitoring => "Input Monitoring",
         Pane::ScreenRecording => "Screen & System Audio Recording",
@@ -108,8 +108,15 @@ fn pane_name(pane: Pane) -> &'static str {
 }
 
 /// The card line of a pane without the drag card.
-fn plain_line(pane: Pane, app: &str) -> String {
+fn plain_line(pane: Pane, app: &str, version: (isize, isize)) -> String {
     match pane {
+        // From 27.3 these two links open only the Privacy & Security list.
+        Pane::FullDiskAccess if version >= (27, 3) => {
+            format!("Click Full Disk Access, then + to add {app}. Choose Bypass System Protections.")
+        }
+        Pane::LocalNetwork if version >= (27, 3) => {
+            format!("Click Local Network, then turn on the switch next to {app}.")
+        }
         Pane::Automation(target) => format!("Turn on {} under {app}.", app_name_of(target)),
         Pane::Notifications => "Turn on Allow notifications.".into(),
         _ => format!("Turn on the switch next to {app}."),
@@ -529,7 +536,7 @@ impl GuideView {
         let label = NSColor::labelColor();
         let secondary = NSColor::secondaryLabelColor();
         let drag = pane.takes_drag();
-        let pane_title = pane_name(pane);
+        let pane_title = pane_name(pane, version());
         let header = if drag {
             text(
                 &[
@@ -555,7 +562,7 @@ impl GuideView {
                 &label,
             )
         };
-        let card_text = if drag { name.clone() } else { plain_line(pane, &name) };
+        let card_text = if drag { name.clone() } else { plain_line(pane, &name, version()) };
         // SAFETY: AppKit's font weight constants are immutable statics.
         let (w_regular, w_bold, w_light) = unsafe {
             (NSFontWeightRegular, NSFontWeightBold, NSFontWeightLight)
@@ -1055,4 +1062,31 @@ pub(super) fn snapshot_png(pane: Pane, dark: bool, width: f64, app: &Path) -> Op
     // SAFETY: PNG with no extra properties.
     let png = unsafe { bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
     Some(png.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guide_text_follows_the_system() {
+        let line = |pane, version| plain_line(pane, "Hushpen", version);
+        assert!(Pane::FullDiskAccess.takes_drag_on((27, 2)));
+        assert!(!Pane::FullDiskAccess.takes_drag_on((27, 3)));
+        assert!(!Pane::FullDiskAccess.takes_drag_on((28, 0)));
+        assert!(Pane::ScreenRecording.takes_drag_on((27, 3)));
+        assert_eq!(
+            line(Pane::FullDiskAccess, (27, 3)),
+            "Click Full Disk Access, then + to add Hushpen. Choose Bypass System Protections."
+        );
+        assert_eq!(
+            line(Pane::LocalNetwork, (27, 3)),
+            "Click Local Network, then turn on the switch next to Hushpen."
+        );
+        assert_eq!(line(Pane::LocalNetwork, (27, 2)), "Turn on the switch next to Hushpen.");
+        assert_eq!(line(Pane::Camera, (27, 3)), "Turn on the switch next to Hushpen.");
+        assert_eq!(pane_name(Pane::Accessibility, (26, 5)), "Accessibility");
+        assert_eq!(pane_name(Pane::Accessibility, (27, 2)), "Device Control and Data Access");
+        assert_eq!(pane_name(Pane::Accessibility, (27, 3)), "System & App Protection Override");
+    }
 }

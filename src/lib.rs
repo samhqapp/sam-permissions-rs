@@ -44,9 +44,8 @@ pub enum Pane {
 }
 
 impl Pane {
-    /// True when the Settings list takes a dragged app, so the guide shows the drag card. The
-    /// other lists hold only apps that asked, so the guide shows one plain line. Full Disk Access
-    /// takes no drag from macOS 27.3.
+    /// True when the Settings list takes a dragged app. From macOS 27.3 all panes
+    /// show instructions instead of a drag card.
     pub fn takes_drag(self) -> bool {
         #[cfg(target_os = "macos")]
         let version = macos::version();
@@ -57,9 +56,43 @@ impl Pane {
 
     fn takes_drag_on(self, version: (isize, isize)) -> bool {
         match self {
-            Pane::Accessibility | Pane::InputMonitoring | Pane::ScreenRecording => true,
-            Pane::FullDiskAccess => version < (27, 3),
+            Pane::Accessibility
+            | Pane::InputMonitoring
+            | Pane::ScreenRecording
+            | Pane::FullDiskAccess => version < (27, 3),
             _ => false,
+        }
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn card_text(
+        self,
+        app: &str,
+        version: (isize, isize),
+        app_name_of: impl FnOnce(&str) -> String,
+    ) -> String {
+        match self {
+            pane if pane.takes_drag_on(version) => app.to_owned(),
+            Pane::Accessibility => {
+                format!("Click +, then select {app} under Recently Requested or click Choose App…")
+            }
+            Pane::InputMonitoring => {
+                format!("Turn on {app}. If it’s missing, click + to add it.")
+            }
+            Pane::ScreenRecording => format!(
+                "Turn on {app} in the upper list or click + there to add it. The lower list is for audio only."
+            ),
+            Pane::FullDiskAccess => {
+                format!(
+                    "Click Full Disk Access, then + to add {app}. Choose Bypass System Protections."
+                )
+            }
+            Pane::LocalNetwork if version >= (27, 3) => {
+                format!("Click Local Network, then turn on the switch next to {app}.")
+            }
+            Pane::Automation(target) => format!("Turn on {} under {app}.", app_name_of(target)),
+            Pane::Notifications => "Turn on Allow notifications.".into(),
+            _ => format!("Turn on the switch next to {app}."),
         }
     }
 
@@ -81,9 +114,13 @@ impl Pane {
             Pane::Automation(_) => format!("{privacy}Automation"),
             Pane::LocationServices => format!("{privacy}LocationServices"),
             Pane::LocalNetwork => format!("{privacy}LocalNetwork"),
-            Pane::LoginItems => "x-apple.systempreferences:com.apple.LoginItems-Settings.extension".into(),
+            Pane::LoginItems => {
+                "x-apple.systempreferences:com.apple.LoginItems-Settings.extension".into()
+            }
             Pane::Notifications => {
-                format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={bundle_id}")
+                format!(
+                    "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={bundle_id}"
+                )
             }
         }
     }
@@ -144,4 +181,78 @@ pub fn status(pane: Pane) -> Option<bool> {
 #[doc(hidden)]
 pub fn snapshot_png(pane: Pane, dark: bool, width: f64, app: &std::path::Path) -> Option<Vec<u8>> {
     macos::snapshot_png(pane, dark, width, app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Pane;
+
+    #[test]
+    fn guide_cards_follow_macos_version() {
+        let switch = "Turn on the switch next to Hushpen.";
+        let cases = [
+            (
+                Pane::Accessibility,
+                true,
+                "Hushpen",
+                "Click +, then select Hushpen under Recently Requested or click Choose App…",
+            ),
+            (
+                Pane::InputMonitoring,
+                true,
+                "Hushpen",
+                "Turn on Hushpen. If it’s missing, click + to add it.",
+            ),
+            (
+                Pane::ScreenRecording,
+                true,
+                "Hushpen",
+                "Turn on Hushpen in the upper list or click + there to add it. The lower list is for audio only.",
+            ),
+            (
+                Pane::FullDiskAccess,
+                true,
+                "Hushpen",
+                "Click Full Disk Access, then + to add Hushpen. Choose Bypass System Protections.",
+            ),
+            (
+                Pane::LocalNetwork,
+                false,
+                switch,
+                "Click Local Network, then turn on the switch next to Hushpen.",
+            ),
+            (Pane::Camera, false, switch, switch),
+            (Pane::Microphone, false, switch, switch),
+            (Pane::LoginItems, false, switch, switch),
+            (Pane::LocationServices, false, switch, switch),
+            (
+                Pane::Automation("com.apple.finder"),
+                false,
+                "Turn on Finder under Hushpen.",
+                "Turn on Finder under Hushpen.",
+            ),
+            (
+                Pane::Notifications,
+                false,
+                "Turn on Allow notifications.",
+                "Turn on Allow notifications.",
+            ),
+        ];
+        // NSProcessInfo supplies only major and minor to the guide.
+        for (major, minor, patch, modern) in [
+            (26, 5, 0, false),
+            (27, 2, 9, false),
+            (27, 3, 0, true),
+            (27, 3, 1, true),
+            (28, 0, 0, true),
+        ] {
+            let version = (major, minor);
+            for (pane, dragged, old, new) in cases {
+                let case = format!("{pane:?} on {major}.{minor}.{patch}");
+                assert_eq!(pane.takes_drag_on(version), dragged && !modern, "{case}");
+                let text = pane.card_text("Hushpen", version, |_| "Finder".into());
+                assert_eq!(text, if modern { new } else { old }, "{case}");
+            }
+        }
+    }
 }

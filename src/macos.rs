@@ -14,13 +14,13 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSAffineTransformNSAppKitAdditions, NSAnimatablePropertyContainer, NSAnimationContext,
-    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua,
-    NSAppearanceNameDarkAqua, NSApplicationActivationPolicy, NSAttributedStringNSExtendedStringDrawing,
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
+    NSApplicationActivationPolicy, NSAttributedStringNSExtendedStringDrawing,
     NSAutoresizingMaskOptions, NSBackingStoreType, NSBezierPath, NSBitmapImageFileType,
     NSBitmapImageRep, NSColor, NSCompositingOperation, NSDeviceRGBColorSpace, NSDragOperation,
     NSDraggingContext, NSDraggingFormation, NSDraggingItem, NSDraggingSession, NSDraggingSource,
-    NSEvent, NSFloatingWindowLevel, NSFont, NSFontAttributeName, NSFontWeight, NSFontWeightBold, NSFontWeightHeavy,
-    NSFontWeightLight, NSFontWeightRegular, NSForegroundColorAttributeName,
+    NSEvent, NSFloatingWindowLevel, NSFont, NSFontAttributeName, NSFontWeight, NSFontWeightBold,
+    NSFontWeightHeavy, NSFontWeightLight, NSFontWeightRegular, NSForegroundColorAttributeName,
     NSGraphicsContext, NSImage, NSImageSymbolConfiguration, NSPanel, NSPasteboard,
     NSPasteboardType, NSPasteboardTypeFileURL, NSPasteboardTypeString, NSPasteboardTypeURL,
     NSPasteboardWriting, NSRunningApplication, NSScreen, NSStringDrawingOptions, NSView,
@@ -107,29 +107,15 @@ fn pane_name(pane: Pane, version: (isize, isize)) -> &'static str {
     }
 }
 
-/// The card line of a pane without the drag card.
-fn plain_line(pane: Pane, app: &str, version: (isize, isize)) -> String {
-    match pane {
-        // From 27.3 these two links open only the Privacy & Security list.
-        Pane::FullDiskAccess if version >= (27, 3) => {
-            format!("Click Full Disk Access, then + to add {app}. Choose Bypass System Protections.")
-        }
-        Pane::LocalNetwork if version >= (27, 3) => {
-            format!("Click Local Network, then turn on the switch next to {app}.")
-        }
-        Pane::Automation(target) => format!("Turn on {} under {app}.", app_name_of(target)),
-        Pane::Notifications => "Turn on Allow notifications.".into(),
-        _ => format!("Turn on the switch next to {app}."),
-    }
-}
-
 /// The shown name of the app with bundle id `id`, or the id when it is not installed.
 fn app_name_of(id: &str) -> String {
     NSWorkspace::sharedWorkspace()
         .URLForApplicationWithBundleIdentifier(&NSString::from_str(id))
         .and_then(|url| url.path())
         .map(|path| {
-            let shown = NSFileManager::defaultManager().displayNameAtPath(&path).to_string();
+            let shown = NSFileManager::defaultManager()
+                .displayNameAtPath(&path)
+                .to_string();
             shown.strip_suffix(".app").unwrap_or(&shown).to_owned()
         })
         .unwrap_or_else(|| id.to_owned())
@@ -159,9 +145,15 @@ struct AEDesc {
 
 #[link(name = "CoreServices", kind = "framework")]
 unsafe extern "C" {
-    fn AECreateDesc(kind: u32, data: *const std::ffi::c_void, size: isize, out: *mut AEDesc) -> i16;
+    fn AECreateDesc(kind: u32, data: *const std::ffi::c_void, size: isize, out: *mut AEDesc)
+    -> i16;
     fn AEDisposeDesc(desc: *mut AEDesc) -> i16;
-    fn AEDeterminePermissionToAutomateTarget(target: *const AEDesc, class: u32, id: u32, ask: bool) -> i32;
+    fn AEDeterminePermissionToAutomateTarget(
+        target: *const AEDesc,
+        class: u32,
+        id: u32,
+        ask: bool,
+    ) -> i32;
 }
 
 // Loaded so their classes exist for the status reads below.
@@ -178,7 +170,9 @@ const HID_GRANTED: u32 = 0;
 
 /// The `AVCaptureDevice` status of a media type (`"soun"` or `"vide"`); 3 is authorized.
 fn capture_status(media: &str) -> isize {
-    let Some(class) = AnyClass::get(c"AVCaptureDevice") else { return 0 };
+    let Some(class) = AnyClass::get(c"AVCaptureDevice") else {
+        return 0;
+    };
     // SAFETY: `authorizationStatusForMediaType:` takes an NSString and returns an NSInteger. It
     // reads the status and never prompts.
     unsafe { msg_send![class, authorizationStatusForMediaType: &*NSString::from_str(media)] }
@@ -188,37 +182,51 @@ fn capture_status(media: &str) -> isize {
 fn can_automate(bundle_id: &str) -> bool {
     const BUNDLE_ID: u32 = u32::from_be_bytes(*b"bund");
     const WILDCARD: u32 = u32::from_be_bytes(*b"****");
-    let mut target = AEDesc { descriptor_type: 0, data_handle: std::ptr::null_mut() };
+    let mut target = AEDesc {
+        descriptor_type: 0,
+        data_handle: std::ptr::null_mut(),
+    };
     // SAFETY: AECreateDesc copies the bytes into `target`, which is disposed of right after.
     unsafe {
-        if AECreateDesc(BUNDLE_ID, bundle_id.as_ptr().cast(), bundle_id.len() as isize, &mut target) != 0 {
+        if AECreateDesc(
+            BUNDLE_ID,
+            bundle_id.as_ptr().cast(),
+            bundle_id.len() as isize,
+            &mut target,
+        ) != 0
+        {
             return false;
         }
-        let allowed = AEDeterminePermissionToAutomateTarget(&target, WILDCARD, WILDCARD, false) == 0;
+        let allowed =
+            AEDeterminePermissionToAutomateTarget(&target, WILDCARD, WILDCARD, false) == 0;
         AEDisposeDesc(&mut target);
         allowed
     }
 }
 
 pub(super) fn status(pane: Pane) -> Option<bool> {
-    let class_status = |name: &std::ffi::CStr, read: &dyn Fn(&AnyClass) -> isize| {
-        AnyClass::get(name).map(read)
-    };
+    let class_status =
+        |name: &std::ffi::CStr, read: &dyn Fn(&AnyClass) -> isize| AnyClass::get(name).map(read);
     Some(match pane {
         Pane::Accessibility => AXIsProcessTrusted(),
         Pane::InputMonitoring => IOHIDCheckAccess(HID_LISTEN_EVENT) == HID_GRANTED,
         Pane::ScreenRecording => CGPreflightScreenCaptureAccess(),
         // macOS has no read for it; only an app with the grant can open the TCC database.
         Pane::FullDiskAccess => std::env::var_os("HOME").is_some_and(|home| {
-            std::fs::File::open(Path::new(&home).join("Library/Application Support/com.apple.TCC/TCC.db")).is_ok()
+            std::fs::File::open(
+                Path::new(&home).join("Library/Application Support/com.apple.TCC/TCC.db"),
+            )
+            .is_ok()
         }),
         Pane::Microphone => capture_status("soun") == 3,
         Pane::Camera => capture_status("vide") == 3,
         // SAFETY: `+[SMAppService mainAppService]` and `-status` (NSInteger, 1 is enabled).
-        Pane::LoginItems => class_status(c"SMAppService", &|class| unsafe {
-            let service: Retained<AnyObject> = msg_send![class, mainAppService];
-            msg_send![&*service, status]
-        })? == 1,
+        Pane::LoginItems => {
+            class_status(c"SMAppService", &|class| unsafe {
+                let service: Retained<AnyObject> = msg_send![class, mainAppService];
+                msg_send![&*service, status]
+            })? == 1
+        }
         Pane::Automation(target) => can_automate(target),
         // SAFETY: `+[CLLocationManager authorizationStatus]` returns an int; 3 and 4 allow.
         Pane::LocationServices => matches!(
@@ -461,7 +469,9 @@ fn text(parts: &[(&str, &NSFont)], color: &NSColor) -> Retained<NSAttributedStri
         let values: [&AnyObject; 2] = [font, color];
         let attributes = NSDictionary::from_slices(&keys, &values);
         // SAFETY: a font and a color under their own keys.
-        let run = unsafe { NSAttributedString::new_with_attributes(&NSString::from_str(part), &attributes) };
+        let run = unsafe {
+            NSAttributedString::new_with_attributes(&NSString::from_str(part), &attributes)
+        };
         whole.appendAttributedString(&run);
     }
     Retained::into_super(whole)
@@ -483,12 +493,22 @@ fn draw_text(string: &NSAttributedString, into: NSRect) {
 }
 
 /// An SF Symbol at a point size and weight, in its palette colors, or one hierarchical color.
-fn symbol(name: &str, size: f64, weight: NSFontWeight, colors: &[&NSColor]) -> Option<Retained<NSImage>> {
-    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)?;
+fn symbol(
+    name: &str,
+    size: f64,
+    weight: NSFontWeight,
+    colors: &[&NSColor],
+) -> Option<Retained<NSImage>> {
+    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+        &NSString::from_str(name),
+        None,
+    )?;
     let sized = NSImageSymbolConfiguration::configurationWithPointSize_weight(size, weight);
     let colored = match colors {
         [one] => NSImageSymbolConfiguration::configurationWithHierarchicalColor(one),
-        many => NSImageSymbolConfiguration::configurationWithPaletteColors(&NSArray::from_slice(many)),
+        many => {
+            NSImageSymbolConfiguration::configurationWithPaletteColors(&NSArray::from_slice(many))
+        }
     };
     image.imageWithSymbolConfiguration(&sized.configurationByApplyingConfiguration(&colored))
 }
@@ -526,17 +546,25 @@ fn card_box(frame: NSRect, radius: f64, fill: Option<&NSColor>, stroke: &NSColor
 }
 
 impl GuideView {
-    fn new(mtm: MainThreadMarker, pane: Pane, app: &Path, stand_in: Option<StandIn>) -> Retained<Self> {
+    fn new(
+        mtm: MainThreadMarker,
+        pane: Pane,
+        app: &Path,
+        stand_in: Option<StandIn>,
+    ) -> Retained<Self> {
         let path = NSString::from_str(&app.to_string_lossy());
         let bundle = NSURL::fileURLWithPath(&path);
-        let shown = NSFileManager::defaultManager().displayNameAtPath(&path).to_string();
+        let shown = NSFileManager::defaultManager()
+            .displayNameAtPath(&path)
+            .to_string();
         let name = shown.strip_suffix(".app").unwrap_or(&shown).to_owned();
         let regular = NSFont::systemFontOfSize(14.0);
         let bold = NSFont::boldSystemFontOfSize(14.0);
         let label = NSColor::labelColor();
         let secondary = NSColor::secondaryLabelColor();
-        let drag = pane.takes_drag();
-        let pane_title = pane_name(pane, version());
+        let version = version();
+        let drag = pane.takes_drag_on(version);
+        let pane_title = pane_name(pane, version);
         let header = if drag {
             text(
                 &[
@@ -562,13 +590,15 @@ impl GuideView {
                 &label,
             )
         };
-        let card_text = if drag { name.clone() } else { plain_line(pane, &name, version()) };
+        let card_text = pane.card_text(&name, version, app_name_of);
         // SAFETY: AppKit's font weight constants are immutable statics.
-        let (w_regular, w_bold, w_light) = unsafe {
-            (NSFontWeightRegular, NSFontWeightBold, NSFontWeightLight)
-        };
+        let (w_regular, w_bold, w_light) =
+            unsafe { (NSFontWeightRegular, NSFontWeightBold, NSFontWeightLight) };
         let line = text(&[(&card_text, &NSFont::systemFontOfSize(16.0))], &label);
-        let hint = text(&[("Drag", &NSFont::systemFontOfSize_weight(8.0, w_light))], &secondary);
+        let hint = text(
+            &[("Drag", &NSFont::systemFontOfSize_weight(8.0, w_light))],
+            &secondary,
+        );
         let wiggle = !NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
             && stand_in.is_none();
         let state = ViewState {
@@ -577,9 +607,19 @@ impl GuideView {
             line,
             hint,
             icon: NSWorkspace::sharedWorkspace().iconForFile(&path),
-            arrow: symbol("arrowshape.up.fill", 14.0, w_bold, &[&NSColor::controlAccentColor()]),
+            arrow: symbol(
+                "arrowshape.up.fill",
+                14.0,
+                w_bold,
+                &[&NSColor::controlAccentColor()],
+            ),
             // SAFETY: an immutable AppKit static.
-            close: symbol("xmark", CLOSE_MARK, unsafe { NSFontWeightHeavy }, &[&secondary, &secondary]),
+            close: symbol(
+                "xmark",
+                CLOSE_MARK,
+                unsafe { NSFontWeightHeavy },
+                &[&secondary, &secondary],
+            ),
             hand: symbol("hand.draw", 14.0, w_regular, &[&secondary, &secondary]),
             bundle,
             wiggle_from: wiggle.then(Instant::now),
@@ -611,17 +651,34 @@ impl GuideView {
             0.0
         };
         let line_x = PAD_SIDE + CARD_PAD + ICON + CARD_GAP;
-        let line_width = card_width - CARD_PAD * 2.0 - ICON - CARD_GAP
-            - if state.drag { CARD_GAP + hint_width + HINT_TRAIL } else { 0.0 };
+        let line_width = card_width
+            - CARD_PAD * 2.0
+            - ICON
+            - CARD_GAP
+            - if state.drag {
+                CARD_GAP + hint_width + HINT_TRAIL
+            } else {
+                0.0
+            };
         let line = measure(&state.line, line_width);
         let card_height = (ICON + CARD_PAD * 2.0).max(line.height + CARD_PAD * 2.0);
         Layout {
             height: card_y + card_height + PAD_BOTTOM,
             arrow: rect(PAD_SIDE, PAD_TOP, ARROW_BOX.width, ARROW_BOX.height),
             header: rect(header_x, PAD_TOP, header_width, header.height),
-            close: rect(width - PAD_SIDE - CLOSE_BOX.width, PAD_TOP, CLOSE_BOX.width, CLOSE_BOX.height),
+            close: rect(
+                width - PAD_SIDE - CLOSE_BOX.width,
+                PAD_TOP,
+                CLOSE_BOX.width,
+                CLOSE_BOX.height,
+            ),
             card: rect(PAD_SIDE, card_y, card_width, card_height),
-            line: rect(line_x, card_y + (card_height - line.height) / 2.0, line_width, line.height),
+            line: rect(
+                line_x,
+                card_y + (card_height - line.height) / 2.0,
+                line_width,
+                line.height,
+            ),
             hint: rect(
                 PAD_SIDE + card_width - CARD_PAD - HINT_TRAIL - hint_width,
                 card_y,
@@ -648,7 +705,12 @@ impl GuideView {
             stand_in.tint.setFill();
             rounded(bounds, PANEL_RADIUS).fill();
         }
-        card_box(bounds, PANEL_RADIUS, None, &label.colorWithAlphaComponent(0.14));
+        card_box(
+            bounds,
+            PANEL_RADIUS,
+            None,
+            &label.colorWithAlphaComponent(0.14),
+        );
         self.draw_arrow(layout.arrow);
         draw_text(&state.header, layout.header);
         let disc = layout.close;
@@ -664,8 +726,18 @@ impl GuideView {
             close.drawInRect(centered(close, layout.close));
         }
         let card_fill = NSColor::textBackgroundColor().colorWithAlphaComponent(0.65);
-        card_box(layout.card, CARD_RADIUS, Some(&card_fill), &label.colorWithAlphaComponent(0.085));
-        let icon = rect(layout.card.origin.x + CARD_PAD, layout.card.origin.y + CARD_PAD, ICON, ICON);
+        card_box(
+            layout.card,
+            CARD_RADIUS,
+            Some(&card_fill),
+            &label.colorWithAlphaComponent(0.085),
+        );
+        let icon = rect(
+            layout.card.origin.x + CARD_PAD,
+            layout.card.origin.y + CARD_PAD,
+            ICON,
+            ICON,
+        );
         NSGraphicsContext::saveGraphicsState_class();
         rounded(icon, ICON_RADIUS).addClip();
         state.icon.drawInRect(icon);
@@ -678,13 +750,18 @@ impl GuideView {
 
     /// The header arrow, wiggling like PermissionFlow's unless Reduce Motion is on.
     fn draw_arrow(&self, frame: NSRect) {
-        let Some(arrow) = &self.ivars().arrow else { return };
+        let Some(arrow) = &self.ivars().arrow else {
+            return;
+        };
         let (degrees, lift) = self.ivars().wiggle_from.map_or((0.0, 0.0), |from| {
             let swing = (std::f64::consts::PI * from.elapsed().as_secs_f64() / WIGGLE_HALF).cos();
             (-WIGGLE_DEGREES * swing, 1.0 - 3.0 * (1.0 - swing) / 2.0)
         });
         let at = centered(arrow, frame);
-        let (mid_x, mid_y) = (at.origin.x + at.size.width / 2.0, at.origin.y + at.size.height / 2.0);
+        let (mid_x, mid_y) = (
+            at.origin.x + at.size.width / 2.0,
+            at.origin.y + at.size.height / 2.0,
+        );
         NSGraphicsContext::saveGraphicsState_class();
         let turn = NSAffineTransform::transform();
         turn.translateXBy_yBy(mid_x, mid_y + lift);
@@ -705,7 +782,15 @@ impl GuideView {
         if let Some(image) = &state.hand {
             image.drawInRect(rect(mid - hand.width / 2.0, top, hand.width, hand.height));
         }
-        draw_text(&state.hint, rect(mid - word.width / 2.0, top + hand.height, word.width, word.height));
+        draw_text(
+            &state.hint,
+            rect(
+                mid - word.width / 2.0,
+                top + hand.height,
+                word.width,
+                word.height,
+            ),
+        );
     }
 
     fn begin_drag(&self, event: &NSEvent) {
@@ -717,12 +802,18 @@ impl GuideView {
             NSDraggingItem::alloc(),
             ProtocolObject::from_ref(&*writer),
         );
-        let icon = NSWorkspace::sharedWorkspace().iconForFile(&state.bundle.path().unwrap_or_default());
+        let icon =
+            NSWorkspace::sharedWorkspace().iconForFile(&state.bundle.path().unwrap_or_default());
         icon.setSize(NSSize::new(DRAG_ICON, DRAG_ICON));
         let at = self.point_of(event);
         let half = DRAG_ICON / 2.0;
         // SAFETY: an NSImage is valid dragging contents.
-        unsafe { item.setDraggingFrame_contents(rect(at.x - half, at.y - half, DRAG_ICON, DRAG_ICON), Some(&icon)) };
+        unsafe {
+            item.setDraggingFrame_contents(
+                rect(at.x - half, at.y - half, DRAG_ICON, DRAG_ICON),
+                Some(&icon),
+            )
+        };
         let session = self.beginDraggingSessionWithItems_event_source(
             &NSArray::from_retained_slice(&[item]),
             event,
@@ -754,8 +845,18 @@ thread_local! {
 fn app_bundle() -> PathBuf {
     std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.ancestors().find(|dir| dir.extension().is_some_and(|ext| ext == "app")).map(Path::to_path_buf))
-        .unwrap_or_else(|| PathBuf::from(objc2_foundation::NSBundle::mainBundle().bundlePath().to_string()))
+        .and_then(|exe| {
+            exe.ancestors()
+                .find(|dir| dir.extension().is_some_and(|ext| ext == "app"))
+                .map(Path::to_path_buf)
+        })
+        .unwrap_or_else(|| {
+            PathBuf::from(
+                objc2_foundation::NSBundle::mainBundle()
+                    .bundlePath()
+                    .to_string(),
+            )
+        })
 }
 
 fn repeating(interval: f64, job: impl Fn() + 'static) -> Retained<NSTimer> {
@@ -797,7 +898,12 @@ pub(super) fn show(pane: Pane, from: Option<(f64, f64)>) {
         timers.push(repeating(1.0 / FRAME_RATE, move || {
             let frame = redraw.layout(redraw.bounds().size.width).arrow;
             // The tilted arrow reaches a little past its box.
-            redraw.setNeedsDisplayInRect(rect(frame.origin.x - 4.0, frame.origin.y - 4.0, frame.size.width + 8.0, frame.size.height + 8.0));
+            redraw.setNeedsDisplayInRect(rect(
+                frame.origin.x - 4.0,
+                frame.origin.y - 4.0,
+                frame.size.width + 8.0,
+                frame.size.height + 8.0,
+            ));
         }));
     }
     let now = Instant::now();
@@ -834,11 +940,13 @@ fn make_panel(mtm: MainThreadMarker, view: &GuideView) -> Retained<GuidePanel> {
     panel.setBackgroundColor(Some(&NSColor::clearColor()));
     panel.setHasShadow(true);
     panel.setCollectionBehavior(
-        NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::FullScreenAuxiliary,
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary,
     );
     panel.setHidesOnDeactivate(false);
     panel.setAnimationBehavior(NSWindowAnimationBehavior::UtilityWindow);
-    let sizable = NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable;
+    let sizable =
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable;
     let content = NSView::initWithFrame(NSView::alloc(mtm), frame);
     let material = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), frame);
     material.setMaterial(NSVisualEffectMaterial::Popover);
@@ -875,7 +983,9 @@ fn request_close() {
 /// Closes the guide. It never runs inside an event of the panel itself: a close click only
 /// marks the guide, and the next tick ends it.
 fn teardown() {
-    let Some(guide) = GUIDE.with_borrow_mut(Option::take) else { return };
+    let Some(guide) = GUIDE.with_borrow_mut(Option::take) else {
+        return;
+    };
     for timer in &guide.timers {
         timer.invalidate();
     }
@@ -884,7 +994,9 @@ fn teardown() {
 }
 
 fn tick() {
-    let Some(mtm) = MainThreadMarker::new() else { return };
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
     let done = GUIDE.with_borrow_mut(|guide| {
         let Some(guide) = guide else { return false };
         guide.ticks += 1;
@@ -898,7 +1010,11 @@ fn tick() {
                 Some(frame) => {
                     guide.misses = 0;
                     if guide.last != Some(frame) {
-                        let source = if guide.last.is_none() { guide.source.take() } else { None };
+                        let source = if guide.last.is_none() {
+                            guide.source.take()
+                        } else {
+                            None
+                        };
                         place(mtm, guide, frame, source);
                         guide.moved_at = Instant::now();
                     }
@@ -906,7 +1022,11 @@ fn tick() {
                 }
                 None => {
                     guide.misses += 1;
-                    let limit = if guide.last.is_none() { MISSES_OPENING } else { MISSES_SEEN };
+                    let limit = if guide.last.is_none() {
+                        MISSES_OPENING
+                    } else {
+                        MISSES_SEEN
+                    };
                     if guide.misses >= limit {
                         return true;
                     }
@@ -929,10 +1049,14 @@ fn place(mtm: MainThreadMarker, guide: &Guide, settings: NSRect, fly_from: Optio
         .max(MIN_WIDTH)
         .min(screen.size.width - SCREEN_INSET * 2.0);
     let height = guide.view.layout(width).height;
-    let x = (screen.origin.x + SCREEN_INSET)
-        .max((settings.origin.x + SIDEBAR_WIDTH).min(screen.origin.x + screen.size.width - width - SCREEN_INSET));
-    let y = (screen.origin.y + SCREEN_INSET)
-        .max((settings.origin.y - height).min(screen.origin.y + screen.size.height - height - SCREEN_INSET));
+    let x = (screen.origin.x + SCREEN_INSET).max(
+        (settings.origin.x + SIDEBAR_WIDTH)
+            .min(screen.origin.x + screen.size.width - width - SCREEN_INSET),
+    );
+    let y = (screen.origin.y + SCREEN_INSET).max(
+        (settings.origin.y - height)
+            .min(screen.origin.y + screen.size.height - height - SCREEN_INSET),
+    );
     let target = rect(x, y, width, height);
     let panel = &guide.panel;
     let reduce = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
@@ -949,8 +1073,7 @@ fn place(mtm: MainThreadMarker, guide: &Guide, settings: NSRect, fly_from: Optio
             context.setDuration(FLY_SECONDS);
             // SAFETY: a named CAMediaTimingFunction from QuartzCore, which AppKit links.
             unsafe {
-                let ease: Retained<AnyObject> =
-                    msg_send![class!(CAMediaTimingFunction), functionWithName: ns_string!("easeOut")];
+                let ease: Retained<AnyObject> = msg_send![class!(CAMediaTimingFunction), functionWithName: ns_string!("easeOut")];
                 let _: () = msg_send![&*context, setTimingFunction: &*ease];
             }
             panel.animator().setFrame_display(target, true);
@@ -980,7 +1103,8 @@ fn settings_frame(mtm: MainThreadMarker) -> Option<NSRect> {
         kCGNullWindowID,
     )?;
     // SAFETY: a CFArray of CFDictionary is toll-free bridged to NSArray of NSDictionary.
-    let windows = unsafe { &*(&*list as *const _ as *const NSArray<NSDictionary<NSString, AnyObject>>) };
+    let windows =
+        unsafe { &*(&*list as *const _ as *const NSArray<NSDictionary<NSString, AnyObject>>) };
     let top = NSScreen::screens(mtm).firstObject()?.frame();
     let top = top.origin.y + top.size.height;
     let number = |dict: &NSDictionary<NSString, AnyObject>, key: &NSString| {
@@ -1001,7 +1125,8 @@ fn settings_frame(mtm: MainThreadMarker) -> Option<NSRect> {
                 .downcast::<NSDictionary>()
                 .ok()?;
             // SAFETY: the bounds dictionary maps NSString keys to NSNumber values.
-            let bounds = unsafe { Retained::cast_unchecked::<NSDictionary<NSString, AnyObject>>(bounds) };
+            let bounds =
+                unsafe { Retained::cast_unchecked::<NSDictionary<NSString, AnyObject>>(bounds) };
             Some(rect(
                 number(&bounds, ns_string!("X"))?,
                 number(&bounds, ns_string!("Y"))?,
@@ -1013,7 +1138,14 @@ fn settings_frame(mtm: MainThreadMarker) -> Option<NSRect> {
         .max_by(|a, b| (a.size.width * a.size.height).total_cmp(&(b.size.width * b.size.height)))
         // Window-server rects start at the top left of the main screen; the 3 pt matches
         // PermissionFlow.
-        .map(|frame| rect(frame.origin.x, top - frame.origin.y - frame.size.height - 3.0, frame.size.width, frame.size.height))
+        .map(|frame| {
+            rect(
+                frame.origin.x,
+                top - frame.origin.y - frame.size.height - 3.0,
+                frame.size.width,
+                frame.size.height,
+            )
+        })
 }
 
 pub(super) fn snapshot_png(pane: Pane, dark: bool, width: f64, app: &Path) -> Option<Vec<u8>> {
@@ -1036,7 +1168,13 @@ pub(super) fn snapshot_png(pane: Pane, dark: bool, width: f64, app: &Path) -> Op
     };
     let view = GuideView::new(mtm, pane, app, Some(stand_in));
     // SAFETY: the appearance name constants are immutable statics.
-    let name = unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } };
+    let name = unsafe {
+        if dark {
+            NSAppearanceNameDarkAqua
+        } else {
+            NSAppearanceNameAqua
+        }
+    };
     view.setAppearance(NSAppearance::appearanceNamed(name).as_deref());
     let height = view.layout(width).height;
     let bounds = rect(0.0, 0.0, width, height);
@@ -1060,7 +1198,9 @@ pub(super) fn snapshot_png(pane: Pane, dark: bool, width: f64, app: &Path) -> Op
     bitmap.setSize(bounds.size);
     view.cacheDisplayInRect_toBitmapImageRep(bounds, &bitmap);
     // SAFETY: PNG with no extra properties.
-    let png = unsafe { bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
+    let png = unsafe {
+        bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+    }?;
     Some(png.to_vec())
 }
 
@@ -1070,23 +1210,14 @@ mod tests {
 
     #[test]
     fn guide_text_follows_the_system() {
-        let line = |pane, version| plain_line(pane, "Hushpen", version);
-        assert!(Pane::FullDiskAccess.takes_drag_on((27, 2)));
-        assert!(!Pane::FullDiskAccess.takes_drag_on((27, 3)));
-        assert!(!Pane::FullDiskAccess.takes_drag_on((28, 0)));
-        assert!(Pane::ScreenRecording.takes_drag_on((27, 3)));
-        assert_eq!(
-            line(Pane::FullDiskAccess, (27, 3)),
-            "Click Full Disk Access, then + to add Hushpen. Choose Bypass System Protections."
-        );
-        assert_eq!(
-            line(Pane::LocalNetwork, (27, 3)),
-            "Click Local Network, then turn on the switch next to Hushpen."
-        );
-        assert_eq!(line(Pane::LocalNetwork, (27, 2)), "Turn on the switch next to Hushpen.");
-        assert_eq!(line(Pane::Camera, (27, 3)), "Turn on the switch next to Hushpen.");
         assert_eq!(pane_name(Pane::Accessibility, (26, 5)), "Accessibility");
-        assert_eq!(pane_name(Pane::Accessibility, (27, 2)), "Device Control and Data Access");
-        assert_eq!(pane_name(Pane::Accessibility, (27, 3)), "System & App Protection Override");
+        assert_eq!(
+            pane_name(Pane::Accessibility, (27, 2)),
+            "Device Control and Data Access"
+        );
+        assert_eq!(
+            pane_name(Pane::Accessibility, (27, 3)),
+            "System & App Protection Override"
+        );
     }
 }

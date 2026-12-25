@@ -92,9 +92,9 @@ cargo run -p sam-permissions-gpui-example
 
 | `Pane` | Guide | `status` reads |
 |---|---|---|
-| `Accessibility` | drag card | `AXIsProcessTrusted` |
-| `InputMonitoring` | drag card | `IOHIDCheckAccess` |
-| `ScreenRecording` | drag card | `CGPreflightScreenCaptureAccess` (macOS caches it until relaunch) |
+| `Accessibility` | drag card, then + instructions from macOS 27.3 | `AXIsProcessTrusted` |
+| `InputMonitoring` | drag card, then switch or + from macOS 27.3 | `IOHIDCheckAccess` |
+| `ScreenRecording` | drag card, then upper list switch or + from macOS 27.3 | `CGPreflightScreenCaptureAccess` (macOS caches it until relaunch) |
 | `FullDiskAccess` | drag card; one line from macOS 27.3 | can this process open the TCC database |
 | `Microphone` | one line | `AVCaptureDevice` status |
 | `Camera` | one line | `AVCaptureDevice` status |
@@ -104,8 +104,8 @@ cargo run -p sam-permissions-gpui-example
 | `LocalNetwork` | one line | `None`, macOS has no read |
 | `Notifications` | one line | `None` for now |
 
-The drag card shows only where the Settings list takes a dragged app. The other lists hold only
-apps that asked, so a drag would do nothing there. From macOS 27.3 the Full Disk Access and Local
+The drag card shows only where the Settings list takes a dragged app. From macOS 27.3
+all panes show instructions. On those versions the Full Disk Access and Local
 Network links open only the Privacy & Security list, so their line names the row to click.
 
 ## Needs no extra permission

@@ -23,6 +23,8 @@
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(target_os = "macos", test))]
+mod probes;
 
 /// A System Settings page the guide can point at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -159,8 +161,10 @@ pub fn close() {
     macos::close();
 }
 
-/// Whether this app holds `pane`, read live and without ever prompting. `None` when macOS has
-/// no such read: Local Network and Notifications, and every pane off macOS.
+/// Whether this app holds `pane`, read live and without ever prompting. `Some(false)` means
+/// access is denied or has yet to be granted. `None` means the status is unavailable, including
+/// when an Automation target is stopped or the Full Disk Access database is missing.
+/// Local Network and Notifications always return `None`, as does every pane off macOS.
 ///
 /// Screen Recording comes from `CGPreflightScreenCaptureAccess`, which macOS caches per process:
 /// a grant shows only after a relaunch.
@@ -186,6 +190,35 @@ pub fn snapshot_png(pane: Pane, dark: bool, width: f64, app: &std::path::Path) -
 #[cfg(test)]
 mod tests {
     use super::Pane;
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn all_panes_are_inert_off_macos() {
+        let check = || {
+            for pane in [
+                Pane::Accessibility,
+                Pane::InputMonitoring,
+                Pane::ScreenRecording,
+                Pane::FullDiskAccess,
+                Pane::Microphone,
+                Pane::Camera,
+                Pane::LoginItems,
+                Pane::Automation("com.apple.finder"),
+                Pane::LocationServices,
+                Pane::LocalNetwork,
+                Pane::Notifications,
+            ] {
+                super::open(pane);
+                super::show(pane);
+                super::show_from(pane, (0.0, 0.0));
+                assert_eq!(super::status(pane), None, "{pane:?}");
+                super::close();
+            }
+        };
+        let worker = std::thread::spawn(check);
+        check();
+        worker.join().unwrap();
+    }
 
     #[test]
     fn guide_cards_follow_macos_version() {

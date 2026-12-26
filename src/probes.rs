@@ -1,6 +1,18 @@
 //! The parts of macOS permission checks that can be tested without Apple frameworks.
 
-use std::{io, path::Path};
+use std::{cell::Cell, io, path::Path};
+
+/// A synchronous permission read can run a callback that replaces the guide.
+pub(super) fn granted_while_active(
+    closing: &Cell<bool>,
+    read: impl FnOnce() -> Option<bool>,
+) -> bool {
+    if closing.get() {
+        return false;
+    }
+    let granted = read() == Some(true);
+    granted && !closing.get()
+}
 
 /// AEDataModel.h packs the handle directly after the four-byte type, even on 64-bit Macs.
 #[repr(C, packed(2))]
@@ -43,6 +55,19 @@ fn disk_error(error: io::Error) -> Option<bool> {
 mod tests {
     use super::*;
     use std::mem::{align_of, offset_of, size_of};
+
+    #[test]
+    fn a_grant_cannot_close_a_replacement_guide() {
+        let closing = Cell::new(false);
+        assert!(granted_while_active(&closing, || Some(true)));
+        assert!(!granted_while_active(&closing, || None));
+        assert!(!granted_while_active(&closing, || Some(false)));
+        assert!(!granted_while_active(&closing, || {
+            closing.set(true);
+            Some(true)
+        }));
+        assert!(!granted_while_active(&closing, || panic!("stale read")));
+    }
 
     #[test]
     fn descriptor_matches_ae_data_model() {

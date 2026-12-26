@@ -239,6 +239,38 @@ mod tests {
     }
 
     #[test]
+    fn every_pane_links_to_its_settings_page() {
+        let privacy = "x-apple.systempreferences:com.apple.preference.security?Privacy_";
+        let cases = [
+            (Pane::Accessibility, format!("{privacy}Accessibility")),
+            (Pane::InputMonitoring, format!("{privacy}ListenEvent")),
+            (Pane::ScreenRecording, format!("{privacy}ScreenCapture")),
+            (Pane::FullDiskAccess, format!("{privacy}AllFiles")),
+            (Pane::Microphone, format!("{privacy}Microphone")),
+            (Pane::Camera, format!("{privacy}Camera")),
+            (
+                Pane::Automation("com.apple.finder"),
+                format!("{privacy}Automation"),
+            ),
+            (Pane::LocationServices, format!("{privacy}LocationServices")),
+            (Pane::LocalNetwork, format!("{privacy}LocalNetwork")),
+            (
+                Pane::LoginItems,
+                "x-apple.systempreferences:com.apple.LoginItems-Settings.extension".into(),
+            ),
+        ];
+        for (pane, link) in cases {
+            // Only the Notifications link names the app.
+            assert_eq!(pane.settings_url("app.samhq.hushpen"), link, "{pane:?}");
+            assert_eq!(pane.settings_url(""), link, "{pane:?}");
+        }
+        assert_eq!(
+            Pane::Notifications.settings_url("app.samhq.hushpen"),
+            "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=app.samhq.hushpen"
+        );
+    }
+
+    #[test]
     fn guide_cards_follow_macos_version() {
         let switch = "Turn on the switch next to Hushpen.";
         let cases = [

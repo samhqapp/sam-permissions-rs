@@ -178,7 +178,7 @@ fn can_automate(bundle_id: &str) -> Option<bool> {
     if bundle_id.is_empty() || bundle_id.contains('\0') {
         return None;
     }
-    let mut target = AEDesc::default();
+    let mut target = AEDesc::NULL;
     // SAFETY: AECreateDesc copies the bytes into `target`, which is disposed of right after.
     unsafe {
         if AECreateDesc(

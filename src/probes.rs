@@ -16,10 +16,18 @@ pub(super) fn granted_while_active(
 
 /// AEDataModel.h packs the handle directly after the four-byte type, even on 64-bit Macs.
 #[repr(C, packed(2))]
-#[derive(Default)]
 pub(super) struct AEDesc {
     descriptor_type: u32,
     data_handle: *mut std::ffi::c_void,
+}
+
+impl AEDesc {
+    /// Not a derived `Default`: raw pointers implement it only from Rust 1.88, past the 1.85
+    /// this crate supports.
+    pub(super) const NULL: Self = Self {
+        descriptor_type: 0,
+        data_handle: std::ptr::null_mut(),
+    };
 }
 
 pub(super) fn automation_status(code: i32) -> Option<bool> {
@@ -74,6 +82,9 @@ mod tests {
         assert_eq!(offset_of!(AEDesc, data_handle), 4);
         assert_eq!(size_of::<AEDesc>(), 4 + size_of::<*mut std::ffi::c_void>());
         assert_eq!(align_of::<AEDesc>(), 2);
+        let null = AEDesc::NULL;
+        assert_eq!({ null.descriptor_type }, 0);
+        assert!({ null.data_handle }.is_null());
     }
 
     #[test]

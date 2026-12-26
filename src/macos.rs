@@ -125,7 +125,8 @@ fn app_name_of(id: &str) -> String {
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
-    safe fn AXIsProcessTrusted() -> bool;
+    /// A C `Boolean` (`unsigned char`), which unlike a Rust `bool` may hold any nonzero value.
+    safe fn AXIsProcessTrusted() -> u8;
 }
 
 #[link(name = "IOKit", kind = "framework")]
@@ -200,7 +201,7 @@ pub(super) fn status(pane: Pane) -> Option<bool> {
     let class_status =
         |name: &std::ffi::CStr, read: &dyn Fn(&AnyClass) -> isize| AnyClass::get(name).map(read);
     Some(match pane {
-        Pane::Accessibility => AXIsProcessTrusted(),
+        Pane::Accessibility => AXIsProcessTrusted() != 0,
         Pane::InputMonitoring => IOHIDCheckAccess(HID_LISTEN_EVENT) == HID_GRANTED,
         Pane::ScreenRecording => CGPreflightScreenCaptureAccess(),
         // Use the system home directory, independent of a missing or overridden HOME.

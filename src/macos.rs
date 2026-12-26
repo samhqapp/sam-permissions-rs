@@ -6,6 +6,7 @@
 #![allow(unsafe_code)]
 
 use crate::Pane;
+use crate::probes::{AEDesc, automation_status, disk_status, granted_while_active};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
@@ -36,6 +37,7 @@ use objc2_foundation::{
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
+use std::rc::Rc;
 
 use std::time::{Duration, Instant};
 
@@ -136,13 +138,6 @@ unsafe extern "C" {
     safe fn CGPreflightScreenCaptureAccess() -> bool;
 }
 
-/// An Apple Event descriptor, as `AEDataModel.h` lays it out.
-#[repr(C)]
-struct AEDesc {
-    descriptor_type: u32,
-    data_handle: *mut std::ffi::c_void,
-}
-
 #[link(name = "CoreServices", kind = "framework")]
 unsafe extern "C" {
     fn AECreateDesc(kind: u32, data: *const std::ffi::c_void, size: isize, out: *mut AEDesc)
@@ -152,7 +147,7 @@ unsafe extern "C" {
         target: *const AEDesc,
         class: u32,
         id: u32,
-        ask: bool,
+        ask: u8,
     ) -> i32;
 }
 
@@ -169,23 +164,21 @@ const HID_LISTEN_EVENT: u32 = 1;
 const HID_GRANTED: u32 = 0;
 
 /// The `AVCaptureDevice` status of a media type (`"soun"` or `"vide"`); 3 is authorized.
-fn capture_status(media: &str) -> isize {
-    let Some(class) = AnyClass::get(c"AVCaptureDevice") else {
-        return 0;
-    };
+fn capture_status(media: &str) -> Option<isize> {
+    let class = AnyClass::get(c"AVCaptureDevice")?;
     // SAFETY: `authorizationStatusForMediaType:` takes an NSString and returns an NSInteger. It
     // reads the status and never prompts.
-    unsafe { msg_send![class, authorizationStatusForMediaType: &*NSString::from_str(media)] }
+    Some(unsafe { msg_send![class, authorizationStatusForMediaType: &*NSString::from_str(media)] })
 }
 
-/// Never asks: `ask` is false. Returns false when the target app is not running.
-fn can_automate(bundle_id: &str) -> bool {
+/// A stopped target has no readable status. Never request consent during a check.
+fn can_automate(bundle_id: &str) -> Option<bool> {
     const BUNDLE_ID: u32 = u32::from_be_bytes(*b"bund");
     const WILDCARD: u32 = u32::from_be_bytes(*b"****");
-    let mut target = AEDesc {
-        descriptor_type: 0,
-        data_handle: std::ptr::null_mut(),
-    };
+    if bundle_id.is_empty() || bundle_id.contains('\0') {
+        return None;
+    }
+    let mut target = AEDesc::default();
     // SAFETY: AECreateDesc copies the bytes into `target`, which is disposed of right after.
     unsafe {
         if AECreateDesc(
@@ -195,12 +188,11 @@ fn can_automate(bundle_id: &str) -> bool {
             &mut target,
         ) != 0
         {
-            return false;
+            return None;
         }
-        let allowed =
-            AEDeterminePermissionToAutomateTarget(&target, WILDCARD, WILDCARD, false) == 0;
+        let code = AEDeterminePermissionToAutomateTarget(&target, WILDCARD, WILDCARD, 0);
         AEDisposeDesc(&mut target);
-        allowed
+        automation_status(code)
     }
 }
 
@@ -211,15 +203,13 @@ pub(super) fn status(pane: Pane) -> Option<bool> {
         Pane::Accessibility => AXIsProcessTrusted(),
         Pane::InputMonitoring => IOHIDCheckAccess(HID_LISTEN_EVENT) == HID_GRANTED,
         Pane::ScreenRecording => CGPreflightScreenCaptureAccess(),
-        // macOS has no read for it; only an app with the grant can open the TCC database.
-        Pane::FullDiskAccess => std::env::var_os("HOME").is_some_and(|home| {
-            std::fs::File::open(
-                Path::new(&home).join("Library/Application Support/com.apple.TCC/TCC.db"),
-            )
-            .is_ok()
-        }),
-        Pane::Microphone => capture_status("soun") == 3,
-        Pane::Camera => capture_status("vide") == 3,
+        // Use the system home directory, independent of a missing or overridden HOME.
+        Pane::FullDiskAccess => {
+            let home = objc2_foundation::NSHomeDirectory().to_string();
+            disk_status(&Path::new(&home).join("Library/Application Support/com.apple.TCC/TCC.db"))?
+        }
+        Pane::Microphone => capture_status("soun")? == 3,
+        Pane::Camera => capture_status("vide")? == 3,
         // SAFETY: `+[SMAppService mainAppService]` and `-status` (NSInteger, 1 is enabled).
         Pane::LoginItems => {
             class_status(c"SMAppService", &|class| unsafe {
@@ -227,7 +217,7 @@ pub(super) fn status(pane: Pane) -> Option<bool> {
                 msg_send![&*service, status]
             })? == 1
         }
-        Pane::Automation(target) => can_automate(target),
+        Pane::Automation(target) => can_automate(target)?,
         // SAFETY: `+[CLLocationManager authorizationStatus]` returns an int; 3 and 4 allow.
         Pane::LocationServices => matches!(
             class_status(c"CLLocationManager", &|class| unsafe {
@@ -348,7 +338,7 @@ define_class!(
                 && down.is_some_and(|down| contains(close, down))
                 && contains(close, self.point_of(event))
             {
-                request_close();
+                request_close(self);
             }
         }
     }
@@ -830,16 +820,16 @@ struct Guide {
     view: Retained<GuideView>,
     timers: Vec<Retained<NSTimer>>,
     started: Instant,
-    ticks: u64,
-    last: Option<NSRect>,
-    moved_at: Instant,
-    misses: u32,
-    source: Option<NSPoint>,
-    closing: bool,
+    ticks: Cell<u64>,
+    last: Cell<Option<NSRect>>,
+    moved_at: Cell<Instant>,
+    misses: Cell<u32>,
+    source: Cell<Option<NSPoint>>,
+    closing: Cell<bool>,
 }
 
 thread_local! {
-    static GUIDE: RefCell<Option<Guide>> = const { RefCell::new(None) };
+    static GUIDE: RefCell<Option<Rc<Guide>>> = const { RefCell::new(None) };
 }
 
 fn app_bundle() -> PathBuf {
@@ -870,14 +860,16 @@ fn repeating(interval: f64, job: impl Fn() + 'static) -> Retained<NSTimer> {
 }
 
 pub(super) fn open(pane: Pane) {
+    show_after(pane, None, || open_settings(pane));
+}
+
+fn open_settings(pane: Pane) -> bool {
     let id = objc2_foundation::NSBundle::mainBundle()
         .bundleIdentifier()
         .map(|id| id.to_string())
         .unwrap_or_default();
-    if let Some(url) = NSURL::URLWithString(&NSString::from_str(&pane.settings_url(&id))) {
-        NSWorkspace::sharedWorkspace().openURL(&url);
-    }
-    show(pane, None);
+    NSURL::URLWithString(&NSString::from_str(&pane.settings_url(&id)))
+        .is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url))
 }
 
 pub(super) fn close() {
@@ -885,11 +877,18 @@ pub(super) fn close() {
 }
 
 pub(super) fn show(pane: Pane, from: Option<(f64, f64)>) {
+    show_after(pane, from, || true);
+}
+
+fn show_after(pane: Pane, from: Option<(f64, f64)>, prepare: impl FnOnce() -> bool) {
     let Some(mtm) = MainThreadMarker::new() else {
         eprintln!("sam-permissions: the settings guide needs the main thread");
         return;
     };
-    teardown();
+    // Opening Settings is itself a side effect. Leave any active guide alone on failure.
+    if !prepare() {
+        return;
+    }
     let view = GuideView::new(mtm, pane, &app_bundle(), None);
     let panel = make_panel(mtm, &view);
     let mut timers = vec![repeating(TICK, tick)];
@@ -907,22 +906,24 @@ pub(super) fn show(pane: Pane, from: Option<(f64, f64)>) {
         }));
     }
     let now = Instant::now();
-    GUIDE.with_borrow_mut(|guide| {
-        *guide = Some(Guide {
-            pane,
-            panel,
-            view,
-            timers,
-            started: now,
-            ticks: 0,
-            last: None,
-            moved_at: now,
-            misses: 0,
-            source: Some(from.map_or_else(NSEvent::mouseLocation, |(x, y)| NSPoint::new(x, y))),
-            closing: false,
-        });
+    let source = from.map_or_else(NSEvent::mouseLocation, |(x, y)| NSPoint::new(x, y));
+    let guide = Rc::new(Guide {
+        pane,
+        panel,
+        view,
+        timers,
+        started: now,
+        ticks: Cell::new(0),
+        last: Cell::new(None),
+        moved_at: Cell::new(now),
+        misses: Cell::new(0),
+        source: Cell::new(Some(source)),
+        closing: Cell::new(false),
     });
-    tick();
+    replace_guide(Some(guide.clone()));
+    if !guide.closing.get() {
+        tick();
+    }
 }
 
 fn make_panel(mtm: MainThreadMarker, view: &GuideView) -> Retained<GuidePanel> {
@@ -971,21 +972,29 @@ fn make_panel(mtm: MainThreadMarker, view: &GuideView) -> Retained<GuidePanel> {
     panel
 }
 
-fn request_close() {
-    GUIDE.with_borrow_mut(|guide| {
-        if let Some(guide) = guide {
-            guide.panel.orderOut(None);
-            guide.closing = true;
+fn request_close(sender: &GuideView) {
+    if let Some(guide) = GUIDE.with_borrow(Clone::clone) {
+        if !std::ptr::eq(&*guide.view, sender) {
+            return;
         }
-    });
+        guide.closing.set(true);
+        guide.panel.orderOut(None);
+    }
 }
 
 /// Closes the guide. It never runs inside an event of the panel itself: a close click only
 /// marks the guide, and the next tick ends it.
 fn teardown() {
-    let Some(guide) = GUIDE.with_borrow_mut(Option::take) else {
+    replace_guide(None);
+}
+
+// AppKit can synchronously call observers that close or replace the guide. Never hold
+// the thread-local borrow across those calls, or let an old tick close a replacement.
+fn replace_guide(next: Option<Rc<Guide>>) {
+    let Some(guide) = GUIDE.replace(next) else {
         return;
     };
+    guide.closing.set(true);
     for timer in &guide.timers {
         timer.invalidate();
     }
@@ -997,45 +1006,42 @@ fn tick() {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
-    let done = GUIDE.with_borrow_mut(|guide| {
-        let Some(guide) = guide else { return false };
-        guide.ticks += 1;
-        if guide.closing || guide.started.elapsed() >= LIFETIME {
-            return true;
+    let Some(guide) = GUIDE.with_borrow(Clone::clone) else {
+        return;
+    };
+    if guide.closing.get() || guide.started.elapsed() >= LIFETIME {
+        teardown();
+        return;
+    }
+    guide.ticks.set(guide.ticks.get() + 1);
+    let moving = guide.last.get().is_none() || guide.moved_at.get().elapsed() < MOVING_FOR;
+    let second = guide.ticks.get() % STILL_EVERY == 1;
+    if !moving && !second {
+        return;
+    }
+    let frame = settings_frame(mtm);
+    if guide.closing.get() {
+        return;
+    }
+    if let Some(frame) = frame {
+        guide.misses.set(0);
+        if guide.last.replace(Some(frame)) != Some(frame) {
+            guide.moved_at.set(Instant::now());
+            place(mtm, &guide, frame, guide.source.take());
         }
-        let moving = guide.last.is_none() || guide.moved_at.elapsed() < MOVING_FOR;
-        let second = guide.ticks % STILL_EVERY == 1;
-        if moving || second {
-            match settings_frame(mtm) {
-                Some(frame) => {
-                    guide.misses = 0;
-                    if guide.last != Some(frame) {
-                        let source = if guide.last.is_none() {
-                            guide.source.take()
-                        } else {
-                            None
-                        };
-                        place(mtm, guide, frame, source);
-                        guide.moved_at = Instant::now();
-                    }
-                    guide.last = Some(frame);
-                }
-                None => {
-                    guide.misses += 1;
-                    let limit = if guide.last.is_none() {
-                        MISSES_OPENING
-                    } else {
-                        MISSES_SEEN
-                    };
-                    if guide.misses >= limit {
-                        return true;
-                    }
-                }
-            }
+    } else {
+        guide.misses.set(guide.misses.get() + 1);
+        let limit = if guide.last.get().is_none() {
+            MISSES_OPENING
+        } else {
+            MISSES_SEEN
+        };
+        if guide.misses.get() >= limit {
+            teardown();
+            return;
         }
-        second && status(guide.pane) == Some(true)
-    });
-    if done {
+    }
+    if second && granted_while_active(&guide.closing, || status(guide.pane)) {
         teardown();
     }
 }
@@ -1067,6 +1073,9 @@ fn place(mtm: MainThreadMarker, guide: &Guide, settings: NSRect, fly_from: Optio
                 true,
             );
             panel.setAlphaValue(0.9);
+            if guide.closing.get() {
+                return;
+            }
             panel.orderFrontRegardless();
             NSAnimationContext::beginGrouping();
             let context = NSAnimationContext::currentContext();
@@ -1083,7 +1092,7 @@ fn place(mtm: MainThreadMarker, guide: &Guide, settings: NSRect, fly_from: Optio
         _ => {
             panel.setFrame_display(target, true);
             // A drag in progress keeps the panel behind the list it drops onto.
-            if !panel.ignoresMouseEvents() {
+            if !guide.closing.get() && !panel.ignoresMouseEvents() {
                 panel.orderFrontRegardless();
             }
         }
@@ -1207,6 +1216,21 @@ pub(super) fn snapshot_png(pane: Pane, dark: bool, width: f64, app: &Path) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_thread_cannot_launch_settings() {
+        std::thread::spawn(|| {
+            show_after(Pane::Camera, None, || panic!("opened Settings off main"));
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn invalid_automation_targets_have_no_status() {
+        assert_eq!(status(Pane::Automation("")), None);
+        assert_eq!(status(Pane::Automation("com.apple.finder\0other")), None);
+    }
 
     #[test]
     fn guide_text_follows_the_system() {

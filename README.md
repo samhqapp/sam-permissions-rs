@@ -69,6 +69,10 @@ sam_permissions::close();
 All calls must run on the main thread. On Linux and Windows every call does nothing and
 `status` returns `None`, so a cross-platform app compiles without `cfg` checks.
 
+On macOS, `Some(false)` means access is denied or still needs consent. `None` means the
+check could not determine access. For example, the Automation target may have quit, or
+the Full Disk Access check may be unable to find the user's TCC database.
+
 ## GPUI
 
 GPUI runs click handlers on the main thread, so you can call the guide straight from `on_click`:

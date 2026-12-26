@@ -146,12 +146,21 @@ pub fn show(pane: Pane) {
 }
 
 /// Like [`show`], but the guide flies in from `point`, in AppKit screen points (origin at the
-/// bottom left of the main screen), such as the center of the button the user clicked.
+/// bottom left of the main screen), such as the center of the button the user clicked. A point
+/// that is not finite, or lies far outside any screen, is ignored: the guide then flies in from
+/// the mouse pointer.
 pub fn show_from(pane: Pane, point: (f64, f64)) {
     #[cfg(target_os = "macos")]
-    macos::show(pane, Some(point));
+    macos::show(pane, placeable(point));
     #[cfg(not(target_os = "macos"))]
     let _ = (pane, point);
+}
+
+/// AppKit raises an exception for a window frame that holds NaN or leaves its integer range.
+#[cfg(any(target_os = "macos", test))]
+fn placeable(point: (f64, f64)) -> Option<(f64, f64)> {
+    let fits = |value: f64| value.abs() <= 1e9;
+    (fits(point.0) && fits(point.1)).then_some(point)
 }
 
 /// Closes the guide if it is on screen. It also closes by itself when Settings closes, when
@@ -218,6 +227,47 @@ mod tests {
         let worker = std::thread::spawn(check);
         check();
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn a_point_appkit_cannot_place_falls_back_to_the_pointer() {
+        assert_eq!(super::placeable((640.0, -360.5)), Some((640.0, -360.5)));
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e10, -1e10] {
+            assert_eq!(super::placeable((bad, 0.0)), None, "x = {bad}");
+            assert_eq!(super::placeable((0.0, bad)), None, "y = {bad}");
+        }
+    }
+
+    #[test]
+    fn every_pane_links_to_its_settings_page() {
+        let privacy = "x-apple.systempreferences:com.apple.preference.security?Privacy_";
+        let cases = [
+            (Pane::Accessibility, format!("{privacy}Accessibility")),
+            (Pane::InputMonitoring, format!("{privacy}ListenEvent")),
+            (Pane::ScreenRecording, format!("{privacy}ScreenCapture")),
+            (Pane::FullDiskAccess, format!("{privacy}AllFiles")),
+            (Pane::Microphone, format!("{privacy}Microphone")),
+            (Pane::Camera, format!("{privacy}Camera")),
+            (
+                Pane::Automation("com.apple.finder"),
+                format!("{privacy}Automation"),
+            ),
+            (Pane::LocationServices, format!("{privacy}LocationServices")),
+            (Pane::LocalNetwork, format!("{privacy}LocalNetwork")),
+            (
+                Pane::LoginItems,
+                "x-apple.systempreferences:com.apple.LoginItems-Settings.extension".into(),
+            ),
+        ];
+        for (pane, link) in cases {
+            // Only the Notifications link names the app.
+            assert_eq!(pane.settings_url("app.samhq.hushpen"), link, "{pane:?}");
+            assert_eq!(pane.settings_url(""), link, "{pane:?}");
+        }
+        assert_eq!(
+            Pane::Notifications.settings_url("app.samhq.hushpen"),
+            "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=app.samhq.hushpen"
+        );
     }
 
     #[test]

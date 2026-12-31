@@ -1,0 +1,10 @@
+when:
+  - event: push
+    branch: [main, master, pr/*]
+
+steps:
+  - name: library
+    image: rust:1.99-slim-bookworm
+    commands:
+      - CARGO_MANIFEST_DIR="$PWD" rustc --edition 2024 --test src/lib.rs -o /tmp/permissions_test
+      - /tmp/permissions_test

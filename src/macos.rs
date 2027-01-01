@@ -244,6 +244,7 @@ struct StandIn {
 
 struct ViewState {
     drag: bool,
+    copy_path: bool,
     header: Retained<NSAttributedString>,
     line: Retained<NSAttributedString>,
     hint: Retained<NSAttributedString>,
@@ -333,13 +334,25 @@ define_class!(
 
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, event: &NSEvent) {
-            let close = self.layout(self.bounds().size.width).close;
+            let layout = self.layout(self.bounds().size.width);
+            let close = layout.close;
             let down = self.ivars().down.take();
             if !self.ivars().dragged.get()
                 && down.is_some_and(|down| contains(close, down))
                 && contains(close, self.point_of(event))
             {
                 request_close(self);
+            } else if self.ivars().copy_path
+                && down.is_some_and(|down| contains(layout.card, down))
+                && contains(layout.card, self.point_of(event))
+            {
+                let Some(path) = self.ivars().bundle.path() else {
+                    return;
+                };
+                let board = NSPasteboard::generalPasteboard();
+                board.clearContents();
+                // SAFETY: AppKit's string type is an immutable static.
+                board.setString_forType(&path, unsafe { NSPasteboardTypeString });
             }
         }
     }
@@ -536,6 +549,15 @@ fn card_box(frame: NSRect, radius: f64, fill: Option<&NSColor>, stroke: &NSColor
     path.stroke();
 }
 
+fn outer_app(app: &Path) -> Option<&str> {
+    app.ancestors()
+        .skip(1)
+        .filter(|path| path.extension().is_some_and(|ext| ext == "app"))
+        .last()?
+        .file_stem()?
+        .to_str()
+}
+
 impl GuideView {
     fn new(
         mtm: MainThreadMarker,
@@ -569,6 +591,19 @@ impl GuideView {
                 ],
                 &label,
             )
+        } else if matches!(
+            pane,
+            Pane::Accessibility | Pane::InputMonitoring | Pane::ScreenRecording
+        ) {
+            text(
+                &[
+                    (pane_title, &bold),
+                    (". Replacing ", &regular),
+                    (&name, &bold),
+                    ("? Remove it with − first.", &regular),
+                ],
+                &label,
+            )
         } else {
             text(
                 &[
@@ -581,7 +616,13 @@ impl GuideView {
                 &label,
             )
         };
-        let card_text = pane.card_text(&name, version, app_name_of);
+        let outer = outer_app(app).filter(|_| pane == Pane::FullDiskAccess && !drag);
+        let card_text = match outer {
+            Some(parent) => format!(
+                "Click here to copy the path to {name} inside {parent}. Click Full Disk Access, then +. Press ⇧⌘G and paste. Choose Bypass System Protections."
+            ),
+            None => pane.card_text(&name, version, app_name_of),
+        };
         // SAFETY: AppKit's font weight constants are immutable statics.
         let (w_regular, w_bold, w_light) =
             unsafe { (NSFontWeightRegular, NSFontWeightBold, NSFontWeightLight) };
@@ -594,6 +635,7 @@ impl GuideView {
             && stand_in.is_none();
         let state = ViewState {
             drag,
+            copy_path: outer.is_some(),
             header,
             line,
             hint,
@@ -1217,6 +1259,15 @@ pub(super) fn snapshot_png(pane: Pane, dark: bool, width: f64, app: &Path) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guide_names_the_outer_app_only_for_a_nested_helper() {
+        assert_eq!(outer_app(Path::new("/Applications/A.app")), None);
+        assert_eq!(
+            outer_app(Path::new("/Applications/A.app/Contents/Helpers/B.app")),
+            Some("A")
+        );
+    }
 
     #[test]
     fn worker_thread_cannot_launch_settings() {

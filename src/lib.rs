@@ -76,14 +76,16 @@ impl Pane {
         match self {
             pane if pane.takes_drag_on(version) => app.to_owned(),
             Pane::Accessibility => {
-                format!("Click +, then select {app} under Recently Requested or click Choose App…")
+                format!(
+                    "Turn on {app}. If missing, click + and select {app} under Recently Requested or Choose App…"
+                )
             }
             Pane::InputMonitoring => {
                 format!("Turn on {app}. If it’s missing, click + to add it.")
             }
-            Pane::ScreenRecording => format!(
-                "Turn on {app} in the upper list or click + there to add it. The lower list is for audio only."
-            ),
+            Pane::ScreenRecording => {
+                format!("Turn on {app} in the upper list. If missing, click + there to add it.")
+            }
             Pane::FullDiskAccess => {
                 format!(
                     "Click Full Disk Access, then + to add {app}. Choose Bypass System Protections."
@@ -278,7 +280,7 @@ mod tests {
                 Pane::Accessibility,
                 true,
                 "Hushpen",
-                "Click +, then select Hushpen under Recently Requested or click Choose App…",
+                "Turn on Hushpen. If missing, click + and select Hushpen under Recently Requested or Choose App…",
             ),
             (
                 Pane::InputMonitoring,
@@ -290,7 +292,7 @@ mod tests {
                 Pane::ScreenRecording,
                 true,
                 "Hushpen",
-                "Turn on Hushpen in the upper list or click + there to add it. The lower list is for audio only.",
+                "Turn on Hushpen in the upper list. If missing, click + there to add it.",
             ),
             (
                 Pane::FullDiskAccess,
